@@ -18,6 +18,10 @@ jobs:
 
     - name: Grant execute permission for gradlew
       run: chmod +x gradlew
+    - name: Test MultiDraw dispatch and buffer restoration (host)
+      run: |
+        cc -std=c11 -Wall -Wextra -Werror -Itests/mock_gl -Iltw/src/main/tinywrapper tests/test_multidraw.c ltw/src/main/tinywrapper/multidraw.c -o /tmp/ltw-multidraw-test
+        /tmp/ltw-multidraw-test
     - name: Build with Gradle
       run: ./gradlew :ltw:assembleRelease
     - name: Upload AAR

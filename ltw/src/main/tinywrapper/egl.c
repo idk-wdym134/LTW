@@ -7,6 +7,7 @@
 #include "unordered_map/int_hash.h"
 #include "string_utils.h"
 #include "env.h"
+#include "multidraw_policy.h"
 #include <string.h>
 
 thread_local context_t *current_context;
@@ -189,6 +190,21 @@ static void find_esversion(context_t* context) {
     else if(basevertex_oes) context->drawelementsbasevertex = es3_functions.glDrawElementsBaseVertexOES;
     else if(basevertex_ext) context->drawelementsbasevertex = es3_functions.glDrawElementsBaseVertexEXT;
     else context->drawelementsbasevertex = NULL;
+
+    context->optimized_multidraw = env_istrue_d("LTW_OPT_MULTIDRAW", true);
+    context->direct_multidraw = context->optimized_multidraw && env_istrue_d("LTW_OPT_DIRECT_MULTIDRAW", false);
+    context->native_multidraw = context->optimized_multidraw &&
+        ltw_has_extension(extensions, "GL_EXT_multi_draw_arrays") &&
+        es3_functions.glMultiDrawArraysEXT && es3_functions.glMultiDrawElementsEXT;
+    context->native_multidraw_basevertex = context->native_multidraw &&
+        context->drawelementsbasevertex && es3_functions.glMultiDrawElementsBaseVertexEXT &&
+        (ltw_has_extension(extensions, "GL_OES_draw_elements_base_vertex") ||
+         ltw_has_extension(extensions, "GL_EXT_draw_elements_base_vertex"));
+    printf("LTWOpt Alpha 1: multidraw=%s direct=%s native=%s native-basevertex=%s\n",
+           context->optimized_multidraw ? "on" : "off",
+           context->direct_multidraw ? "on" : "off",
+           context->native_multidraw ? "yes" : "no",
+           context->native_multidraw_basevertex ? "yes" : "no");
 
     bool drawbuffersi_oes = strstr(extensions, "GL_OES_draw_buffers_indexed");
     bool drawbuffersi_ext = strstr(extensions, "GL_EXT_draw_buffers_indexed");

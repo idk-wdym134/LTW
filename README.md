@@ -58,3 +58,6 @@ One needs to patch SDL/GLFW (for now) to force GLES context, resolve all EGL fun
 Use any MC Android launcher using `pojavexec` or MojoLauncher that has LTW built-in.  
 
 Keep note LTW is intended for MojoLauncher usage and may not behave well in other environments. No support will be provided in this case unless really needed.
+## Experimental optimization Alpha 1
+
+Based on upstream `4074865` (EGL fixes). The wrapper uses native `GL_EXT_multi_draw_arrays` only when the current context advertises it and both native entry points resolve. Native base-vertex multi-draw additionally requires the EXT/OES base-vertex extension and function. The default fallback skips staging for a single EBO draw, coalesces contiguous staging copies, guards against size overflow, and restores the EBO and copy-write bindings. Existing staging behavior for multiple draws remains the default. `LTW_OPT_MULTIDRAW=0` disables new fast paths (binding restoration and overflow guards remain). `LTW_OPT_DIRECT_MULTIDRAW=1` is an opt-in A/B test for direct EBO draws without staging; it may increase driver draw-call overhead. Context initialization logs the active paths once. No capability spoofing, new persistent cache, forced buffer flags, or EGL lifecycle changes. Host tests use mock GL dispatch; GPU correctness and performance still require real-device testing.

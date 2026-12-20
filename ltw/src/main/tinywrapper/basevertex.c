@@ -89,7 +89,11 @@ void glMultiDrawElementsBaseVertex(GLenum mode,
                                    const void * const *indices,
                                    GLsizei drawcount,
                                    const GLint *basevertex) {
-    if(!current_context) return;
+    if(!current_context || drawcount <= 0) return;
+    if(current_context->native_multidraw_basevertex) {
+        es3_functions.glMultiDrawElementsBaseVertexEXT(mode, count, type, indices, drawcount, basevertex);
+        return;
+    }
     if(current_context->drawelementsbasevertex != NULL) {
         for(GLsizei i = 0; i < drawcount; i++) {
             current_context->drawelementsbasevertex(mode, count[i], type, indices[i], basevertex[i]);

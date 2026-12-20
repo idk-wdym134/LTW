@@ -1,0 +1,100 @@
+/* SPDX-License-Identifier: LGPL-3.0-or-later */
+#include <assert.h>
+#include <limits.h>
+#include <stdio.h>
+#include <string.h>
+#include "proc.h"
+#include "egl.h"
+#include "multidraw_policy.h"
+
+void glMultiDrawArrays(GLenum,GLint*,GLsizei*,GLsizei);
+void glMultiDrawElements(GLenum,GLsizei*,GLenum,const void*const*,GLsizei);
+GLint type_bytes(GLenum type) { return type == GL_UNSIGNED_SHORT ? 2 : -1; }
+static context_t ctx;
+context_t *current_context = &ctx;
+static GLuint ebo, copy_binding;
+static int native_arrays, native_elements, draw_arrays, draws, allocs, copies, uploads;
+static GLsizeiptr alloc_size, copy_size[8];
+static GLintptr copy_src[8], copy_dst[8];
+static GLsizei last_count;
+static const void* last_indices;
+
+static void native_a(GLenum m,const GLint*f,const GLsizei*c,GLsizei n) {
+    (void)m;(void)f;(void)c;(void)n;++native_arrays;
+}
+static void native_e(GLenum m,const GLsizei*c,GLenum t,const void*const*i,GLsizei n) {
+    (void)m;(void)c;(void)t;(void)i;(void)n;++native_elements;
+}
+static void draw_a(GLenum m,GLint f,GLsizei n) {
+    (void)m;(void)f;(void)n;++draw_arrays;
+}
+static void draw_e(GLenum m,GLsizei n,GLenum t,const void*i) {
+    (void)m;(void)t;++draws;last_count=n;last_indices=i;
+}
+static void get(GLenum p,GLint *v) {
+    *v=(GLint)(p==GL_ELEMENT_ARRAY_BUFFER_BINDING?ebo:copy_binding);
+}
+static void bind(GLenum t,GLuint b) {
+    if(t==GL_ELEMENT_ARRAY_BUFFER) ebo=b;
+    else {assert(t==GL_COPY_WRITE_BUFFER);copy_binding=b;}
+}
+static void allocate(GLenum t,GLsizeiptr n,const void*p,GLenum u) {
+    (void)p;(void)u;assert(t==GL_COPY_WRITE_BUFFER);++allocs;alloc_size=n;
+}
+static void copy(GLenum r,GLenum w,GLintptr s,GLintptr d,GLsizeiptr n) {
+    assert(r==GL_ELEMENT_ARRAY_BUFFER&&w==GL_COPY_WRITE_BUFFER&&copies<8);
+    copy_src[copies]=s;copy_dst[copies]=d;copy_size[copies++]=n;
+}
+static void upload(GLenum t,GLintptr d,GLsizeiptr n,const void*p) {
+    (void)d;(void)n;(void)p;assert(t==GL_COPY_WRITE_BUFFER);++uploads;
+}
+es3_functions_t es3_functions = {
+    .glMultiDrawArraysEXT=native_a,.glMultiDrawElementsEXT=native_e,
+    .glDrawArrays=draw_a,.glDrawElements=draw_e,.glGetIntegerv=get,
+    .glBindBuffer=bind,.glBufferData=allocate,.glCopyBufferSubData=copy,
+    .glBufferSubData=upload
+};
+static void reset(void) {
+    memset(&ctx,0,sizeof(ctx));ctx.optimized_multidraw=true;ctx.multidraw_element_buffer=99;
+    current_context=&ctx;ebo=7;copy_binding=12;
+    native_arrays=native_elements=draw_arrays=draws=allocs=copies=uploads=0;
+    alloc_size=0;last_count=0;last_indices=NULL;
+}
+int main(void) {
+    assert(ltw_has_extension("GL_A GL_EXT_multi_draw_arrays GL_B","GL_EXT_multi_draw_arrays"));
+    assert(ltw_has_extension("GL_EXT_multi_draw_arrays","GL_EXT_multi_draw_arrays"));
+    assert(!ltw_has_extension("GL_EXT_multi_draw_arrays_extra","GL_EXT_multi_draw_arrays"));
+    assert(!ltw_has_extension("XGL_EXT_multi_draw_arrays","GL_EXT_multi_draw_arrays"));
+    assert(!ltw_has_extension(NULL,"GL_EXT_multi_draw_arrays"));
+    GLint first[]={0,4,8};GLsizei counts[]={3,0,3};
+    const void* indices[]={(void*)(uintptr_t)16,(void*)(uintptr_t)0,(void*)(uintptr_t)22};
+    reset();ctx.native_multidraw=true;
+    glMultiDrawArrays(GL_TRIANGLES,first,counts,3);
+    glMultiDrawElements(GL_TRIANGLES,counts,GL_UNSIGNED_SHORT,indices,3);
+    assert(native_arrays==1&&native_elements==1&&draws==0&&allocs==0&&copies==0);
+    reset();glMultiDrawArrays(GL_TRIANGLES,first,counts,3);assert(draw_arrays==2);
+    reset();glMultiDrawElements(GL_TRIANGLES,counts,GL_UNSIGNED_SHORT,indices,1);
+    assert(draws==1&&last_count==3&&last_indices==indices[0]&&allocs==0&&copies==0&&ebo==7);
+    reset();glMultiDrawElements(GL_TRIANGLES,counts,GL_UNSIGNED_SHORT,indices,3);
+    assert(allocs==1&&alloc_size==12&&copies==1&&copy_src[0]==16&&copy_dst[0]==0&&copy_size[0]==12);
+    assert(draws==1&&last_count==6&&ebo==7&&copy_binding==12);
+    reset();indices[2]=(void*)(uintptr_t)40;glMultiDrawElements(GL_TRIANGLES,counts,GL_UNSIGNED_SHORT,indices,3);
+    assert(copies==2&&copy_size[0]==6&&copy_src[1]==40&&copy_dst[1]==6&&copy_size[1]==6);
+    assert(ebo==7&&copy_binding==12);
+    reset();ctx.optimized_multidraw=false;indices[2]=(void*)(uintptr_t)22;
+    glMultiDrawElements(GL_TRIANGLES,counts,GL_UNSIGNED_SHORT,indices,3);assert(copies==2);
+    reset();ctx.direct_multidraw=true;
+    glMultiDrawElements(GL_TRIANGLES,counts,GL_UNSIGNED_SHORT,indices,3);
+    assert(draws==2&&allocs==0&&copies==0&&ebo==7&&copy_binding==12);
+    reset();ebo=0;
+    glMultiDrawElements(GL_TRIANGLES,counts,GL_UNSIGNED_SHORT,indices,3);
+    assert(uploads==2&&copies==0&&ebo==0&&copy_binding==12);
+    reset();GLsizei invalid[]={INT_MAX,1};
+    glMultiDrawElements(GL_TRIANGLES,invalid,GL_UNSIGNED_SHORT,indices,2);assert(allocs==0&&draws==0);
+    reset();GLsizei empty[]={0,0,0};
+    glMultiDrawElements(GL_TRIANGLES,empty,GL_UNSIGNED_SHORT,indices,3);assert(allocs==0&&draws==0);
+    reset();current_context=NULL;
+    glMultiDrawElements(GL_TRIANGLES,counts,GL_UNSIGNED_SHORT,indices,3);assert(draws==0);
+    puts("LTW multidraw host tests passed");
+    return 0;
+}
