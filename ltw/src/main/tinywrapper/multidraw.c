@@ -35,13 +35,6 @@ void glMultiDrawElements(GLenum mode, GLsizei *count, GLenum type,
     GLint elementbuffer;
     es3_functions.glGetIntegerv(GL_ELEMENT_ARRAY_BUFFER_BINDING, &elementbuffer);
 
-    // A single indexed draw can use the existing EBO directly. This avoids
-    // allocating and copying a scratch buffer, with identical draw boundaries.
-    if (current_context->optimized_multidraw && elementbuffer != 0 && primcount == 1) {
-        es3_functions.glDrawElements(mode, count[0], type, indices[0]);
-        return;
-    }
-
     const GLint typebytes = type_bytes(type);
     if (typebytes <= 0) return;
     GLsizei total = 0;
@@ -52,15 +45,6 @@ void glMultiDrawElements(GLenum mode, GLsizei *count, GLenum type,
     if (total == 0 || (uintmax_t)total > (uintmax_t)PTRDIFF_MAX / (unsigned)typebytes)
         return;
 
-    // Optional A/B path for drivers without native multi-draw. Direct EBO
-    // draws avoid scratch allocations and copies but may cost more calls.
-    // Keep the default upstream staging behavior until measured on-device.
-    if (current_context->direct_multidraw && elementbuffer != 0) {
-        for (GLsizei i = 0; i < primcount; ++i)
-            if (count[i] > 0) es3_functions.glDrawElements(mode, count[i], type, indices[i]);
-        return;
-    }
-
     // Validate byte offsets before modifying driver state.
     if (elementbuffer != 0) {
         for (GLsizei i = 0; i < primcount; ++i) {
@@ -69,6 +53,16 @@ void glMultiDrawElements(GLenum mode, GLsizei *count, GLenum type,
             if ((uintmax_t)(uintptr_t)indices[i] > (uintmax_t)PTRDIFF_MAX - bytes) return;
         }
     }
+    // Prefer the application's existing index buffer. This avoids allocating
+    // or copying scratch storage, while preserving each draw's primitive
+    // assembly and restart boundaries. Staging remains an A/B alternative.
+    if (elementbuffer != 0 && (current_context->direct_multidraw ||
+        (current_context->optimized_multidraw && primcount == 1))) {
+        for (GLsizei i = 0; i < primcount; ++i)
+            if (count[i] > 0) es3_functions.glDrawElements(mode, count[i], type, indices[i]);
+        return;
+    }
+
     GLint previous_copy_buffer;
     es3_functions.glGetIntegerv(GL_COPY_WRITE_BUFFER_BINDING, &previous_copy_buffer);
     es3_functions.glBindBuffer(GL_COPY_WRITE_BUFFER, current_context->multidraw_element_buffer);
@@ -101,7 +95,15 @@ void glMultiDrawElements(GLenum mode, GLsizei *count, GLenum type,
         i = next;
     }
     es3_functions.glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, current_context->multidraw_element_buffer);
-    es3_functions.glDrawElements(mode, total, type, 0);
+    // Copy ranges may be coalesced, but draws must not be: joining index
+    // streams changes strip/fan connectivity and incomplete primitives.
+    GLsizeiptr draw_offset = 0;
+    for (GLsizei i = 0; i < primcount; ++i) {
+        if (!count[i]) continue;
+        es3_functions.glDrawElements(mode, count[i], type,
+                                     (const void *)(uintptr_t)draw_offset);
+        draw_offset += (GLsizeiptr)count[i] * typebytes;
+    }
     // Always restore BOTH bindings, including an original zero EBO.
     es3_functions.glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, (GLuint)elementbuffer);
     es3_functions.glBindBuffer(GL_COPY_WRITE_BUFFER, (GLuint)previous_copy_buffer);

@@ -192,7 +192,7 @@ static void find_esversion(context_t* context) {
     else context->drawelementsbasevertex = NULL;
 
     context->optimized_multidraw = env_istrue_d("LTW_OPT_MULTIDRAW", true);
-    context->direct_multidraw = context->optimized_multidraw && env_istrue_d("LTW_OPT_DIRECT_MULTIDRAW", false);
+    context->direct_multidraw = context->optimized_multidraw && env_istrue_d("LTW_OPT_DIRECT_MULTIDRAW", true);
     context->native_multidraw = context->optimized_multidraw &&
         ltw_has_extension(extensions, "GL_EXT_multi_draw_arrays") &&
         es3_functions.glMultiDrawArraysEXT && es3_functions.glMultiDrawElementsEXT;
@@ -200,7 +200,7 @@ static void find_esversion(context_t* context) {
         context->drawelementsbasevertex && es3_functions.glMultiDrawElementsBaseVertexEXT &&
         (ltw_has_extension(extensions, "GL_OES_draw_elements_base_vertex") ||
          ltw_has_extension(extensions, "GL_EXT_draw_elements_base_vertex"));
-    printf("LTWOpt Alpha 1: multidraw=%s direct=%s native=%s native-basevertex=%s\n",
+    printf("LTWOpt Alpha 2: multidraw=%s direct=%s native=%s native-basevertex=%s\n",
            context->optimized_multidraw ? "on" : "off",
            context->direct_multidraw ? "on" : "off",
            context->native_multidraw ? "yes" : "no",

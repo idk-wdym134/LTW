@@ -18,6 +18,9 @@ static GLsizeiptr alloc_size, copy_size[8];
 static GLintptr copy_src[8], copy_dst[8];
 static GLsizei last_count;
 static const void* last_indices;
+static GLsizei draw_counts[8];
+static uintptr_t draw_offsets[8];
+static GLenum draw_modes[8];
 
 static void native_a(GLenum m,const GLint*f,const GLsizei*c,GLsizei n) {
     (void)m;(void)f;(void)c;(void)n;++native_arrays;
@@ -29,7 +32,9 @@ static void draw_a(GLenum m,GLint f,GLsizei n) {
     (void)m;(void)f;(void)n;++draw_arrays;
 }
 static void draw_e(GLenum m,GLsizei n,GLenum t,const void*i) {
-    (void)m;(void)t;++draws;last_count=n;last_indices=i;
+    (void)t;assert(draws<8);
+    draw_modes[draws]=m;draw_counts[draws]=n;draw_offsets[draws]=(uintptr_t)i;
+    ++draws;last_count=n;last_indices=i;
 }
 static void get(GLenum p,GLint *v) {
     *v=(GLint)(p==GL_ELEMENT_ARRAY_BUFFER_BINDING?ebo:copy_binding);
@@ -77,7 +82,15 @@ int main(void) {
     assert(draws==1&&last_count==3&&last_indices==indices[0]&&allocs==0&&copies==0&&ebo==7);
     reset();glMultiDrawElements(GL_TRIANGLES,counts,GL_UNSIGNED_SHORT,indices,3);
     assert(allocs==1&&alloc_size==12&&copies==1&&copy_src[0]==16&&copy_dst[0]==0&&copy_size[0]==12);
-    assert(draws==1&&last_count==6&&ebo==7&&copy_binding==12);
+    assert(draws==2&&draw_counts[0]==3&&draw_counts[1]==3&&draw_offsets[0]==0&&draw_offsets[1]==6);
+    assert(ebo==7&&copy_binding==12);
+    // Strips must remain separate even when their index ranges are adjacent.
+    reset();const GLenum strip=0x0005;GLsizei strip_counts[]={4,0,4};
+    const void* strip_indices[]={(void*)(uintptr_t)16,0,(void*)(uintptr_t)24};
+    glMultiDrawElements(strip,strip_counts,GL_UNSIGNED_SHORT,strip_indices,3);
+    assert(copies==1&&draws==2&&draw_modes[0]==strip&&draw_modes[1]==strip);
+    assert(draw_counts[0]==4&&draw_counts[1]==4&&draw_offsets[0]==0&&draw_offsets[1]==8);
+    assert(ebo==7&&copy_binding==12);
     reset();indices[2]=(void*)(uintptr_t)40;glMultiDrawElements(GL_TRIANGLES,counts,GL_UNSIGNED_SHORT,indices,3);
     assert(copies==2&&copy_size[0]==6&&copy_src[1]==40&&copy_dst[1]==6&&copy_size[1]==6);
     assert(ebo==7&&copy_binding==12);
@@ -86,9 +99,18 @@ int main(void) {
     reset();ctx.direct_multidraw=true;
     glMultiDrawElements(GL_TRIANGLES,counts,GL_UNSIGNED_SHORT,indices,3);
     assert(draws==2&&allocs==0&&copies==0&&ebo==7&&copy_binding==12);
+    assert(draw_counts[0]==3&&draw_counts[1]==3&&draw_offsets[0]==16&&draw_offsets[1]==22);
+    reset();ctx.direct_multidraw=true;GLsizei negative[]={-1};
+    glMultiDrawElements(GL_TRIANGLES,negative,GL_UNSIGNED_SHORT,indices,1);
+    assert(draws==0&&allocs==0);
+    reset();ctx.direct_multidraw=true;
+    const void* invalid_offset[]={(void*)(uintptr_t)UINTPTR_MAX};
+    glMultiDrawElements(GL_TRIANGLES,counts,GL_UNSIGNED_SHORT,invalid_offset,1);
+    assert(draws==0&&allocs==0);
     reset();ebo=0;
     glMultiDrawElements(GL_TRIANGLES,counts,GL_UNSIGNED_SHORT,indices,3);
     assert(uploads==2&&copies==0&&ebo==0&&copy_binding==12);
+    assert(draws==2&&draw_offsets[0]==0&&draw_offsets[1]==6);
     reset();GLsizei invalid[]={INT_MAX,1};
     glMultiDrawElements(GL_TRIANGLES,invalid,GL_UNSIGNED_SHORT,indices,2);assert(allocs==0&&draws==0);
     reset();GLsizei empty[]={0,0,0};
