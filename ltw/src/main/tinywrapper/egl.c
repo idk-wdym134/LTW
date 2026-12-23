@@ -8,6 +8,7 @@
 #include "string_utils.h"
 #include "env.h"
 #include "multidraw_policy.h"
+#include <EGL/eglext.h>
 #include <string.h>
 
 thread_local context_t *current_context;
@@ -19,18 +20,24 @@ EGLBoolean (*host_eglMakeCurrent) (EGLDisplay dpy, EGLSurface draw, EGLSurface r
 EGLBoolean (*host_eglBindAPI) (EGLenum api);
 EGLBoolean (*host_eglChooseConfig) (EGLDisplay dpy, EGLint const * attrib_list, EGLConfig * configs, EGLint config_size, EGLint * num_config);
 EGLBoolean (*host_eglGetConfigAttrib) (EGLDisplay dpy, EGLConfig config, EGLint attr, EGLint * value);
+EGLSurface (*host_eglCreateWindowSurface) (EGLDisplay dpy, EGLConfig config, EGLNativeWindowType win, const EGLint *attrib_list);
+extern void config_host_swapbuffers(void*);
 
 void init_egl() {
     context_map = alloc_intmap();
-    host_eglCreateContext = (EGLContext (*)(EGLDisplay, EGLConfig, EGLContext,
-                                            const EGLint *)) host_eglGetProcAddress("eglCreateContext");
-    host_eglDestroyContext = (EGLBoolean (*)(EGLDisplay, EGLContext)) host_eglGetProcAddress(
-            "eglDestroyContext");
-    host_eglMakeCurrent = (EGLBoolean (*)(EGLDisplay, EGLSurface, EGLSurface,
-                                          EGLContext)) host_eglGetProcAddress("eglMakeCurrent");
-    host_eglBindAPI = (EGLBoolean (*)(EGLenum api)) host_eglGetProcAddress("eglBindAPI");
-    host_eglChooseConfig = (EGLBoolean (*)(EGLDisplay dpy, EGLint const * attrib_list, EGLConfig * configs, EGLint config_size, EGLint * num_config)) host_eglGetProcAddress("eglChooseConfig");
-    host_eglGetConfigAttrib = (EGLBoolean (*)(EGLDisplay dpy, EGLConfig config, EGLint attr, EGLint * value)) host_eglGetProcAddress("eglGetConfigAttrib");
+
+#define HOST_LOAD(name) host_##name = (__typeof__(host_##name)) host_eglGetProcAddress(#name)
+
+    HOST_LOAD(eglCreateContext);
+    HOST_LOAD(eglDestroyContext);
+    HOST_LOAD(eglMakeCurrent);
+    HOST_LOAD(eglBindAPI);
+    HOST_LOAD(eglChooseConfig);
+    HOST_LOAD(eglGetConfigAttrib);
+    HOST_LOAD(eglCreateWindowSurface);
+    config_host_swapbuffers(host_eglGetProcAddress("eglSwapBuffers"));
+
+#undef HOST_LOAD
 }
 
 static bool init_context(context_t* tw_context) {
@@ -92,7 +99,7 @@ void add_extra_extension(context_t* context, int* length, const char* extension)
     str_append_extension[extension_len + 1] = 0;
     context->extensions_string = gl4es_append(context->extensions_string, length, str_append_extension);
 
-    int extension_idx = context->nextras++;
+    size_t extension_idx = context->nextras++;
     context->extra_extensions_array = realloc(context->extra_extensions_array, sizeof(char*)*context->nextras);
     char* extra_extension = malloc(extension_len + 1);
     strncpy(extra_extension, extension, extension_len + 1);
@@ -262,15 +269,37 @@ typedef struct {
 
 bool get_context_host_attribs(const EGLint* attrib_list, ltw_contextattrs* attrs) {
     EGLint major = 1, minor = 0, profile = 0, fc = 0;
+    EGLint fc_set = 0, debug_set = 0, robust_set = 0;
+
+    const EGLint all_context_flags = EGL_CONTEXT_OPENGL_DEBUG_BIT_KHR | EGL_CONTEXT_OPENGL_FORWARD_COMPATIBLE_BIT_KHR | EGL_CONTEXT_OPENGL_ROBUST_ACCESS_BIT_KHR;
+
+#define SET_NON_CONFLICTING(var, trace, value) { \
+    if((trace) && (var) != (value)) { \
+        printf("LTW: not creating context: conflicting value for " #var "\n"); \
+        return false;                                            \
+    } else {                                   \
+        (var) = value;                         \
+        (trace) = 1;                           \
+    } } \
+
     for(EGLint i = 0; attrib_list[i] != EGL_NONE; i += 2) {
         EGLint attr_value = attrib_list[i + 1];
         switch (attrib_list[i]) {
             case EGL_CONTEXT_MAJOR_VERSION: major = attr_value; break;
             case EGL_CONTEXT_MINOR_VERSION: minor = attr_value; break;
-            case EGL_CONTEXT_OPENGL_FORWARD_COMPATIBLE: fc = attr_value; break;
             case EGL_CONTEXT_OPENGL_PROFILE_MASK: profile = attr_value; break;
-            case EGL_CONTEXT_OPENGL_DEBUG: attrs->debug = attr_value; break;
-            case EGL_CONTEXT_OPENGL_ROBUST_ACCESS: attrs->robust = attr_value; break;
+            case EGL_CONTEXT_FLAGS_KHR:
+                if((attr_value & ~all_context_flags) != 0) {
+                    printf("LTW: not creating context: illegal context flags %x\n", (int) attr_value);
+                    return false;
+                }
+                if(attr_value & EGL_CONTEXT_OPENGL_DEBUG_BIT_KHR) SET_NON_CONFLICTING(attrs->debug, debug_set, EGL_TRUE);
+                if(attr_value & EGL_CONTEXT_OPENGL_FORWARD_COMPATIBLE_BIT_KHR) SET_NON_CONFLICTING(fc, fc_set, EGL_TRUE);
+                if(attr_value & EGL_CONTEXT_OPENGL_ROBUST_ACCESS_BIT_KHR) SET_NON_CONFLICTING(attrs->robust, robust_set, EGL_TRUE);
+                break;
+            case EGL_CONTEXT_OPENGL_FORWARD_COMPATIBLE: SET_NON_CONFLICTING(fc, fc_set, attr_value); break;
+            case EGL_CONTEXT_OPENGL_DEBUG: SET_NON_CONFLICTING(attrs->debug, debug_set, attr_value); break;
+            case EGL_CONTEXT_OPENGL_ROBUST_ACCESS: SET_NON_CONFLICTING(attrs->robust, robust_set, attr_value); break;
             case EGL_CONTEXT_OPENGL_RESET_NOTIFICATION_STRATEGY: attrs->notif_strategy = attr_value; break;
             default:
                 printf("LTW: not creating context: unknown attrib %x\n", (int) attrib_list[i]);
@@ -295,6 +324,34 @@ bool get_context_host_attribs(const EGLint* attrib_list, ltw_contextattrs* attrs
     return true;
 }
 
+EGLSurface eglCreateWindowSurface(EGLDisplay dpy, EGLConfig config, EGLNativeWindowType win, const EGLint *attrib_list) {
+    if(attrib_list == NULL) return host_eglCreateWindowSurface(dpy, config, win, attrib_list);
+
+    EGLint attr_count;
+    for(attr_count = 0;;attr_count += 2)
+        if(attrib_list[attr_count] == EGL_NONE) break;
+
+    EGLint new_attribs[attr_count + 1];
+
+    EGLint dst = 0;
+    for(EGLint src = 0;;src += 2) {
+        EGLint attr = attrib_list[src];
+        if(attr == EGL_NONE) break;
+        EGLint attr_val = attrib_list[src + 1];
+
+        // MC explicitly enables an sRGB surface without enabling sRGB with glEnable, which does nothing
+        // on desktop but breaks GLES
+        if(attr == EGL_GL_COLORSPACE && (attr_val == EGL_GL_COLORSPACE_SRGB || attr_val == EGL_GL_COLORSPACE_LINEAR)) continue;
+
+        new_attribs[dst++] = attr;
+        new_attribs[dst++] = attr_val;
+    }
+
+    new_attribs[dst] = EGL_NONE;
+
+    return host_eglCreateWindowSurface(dpy, config, win, new_attribs);
+}
+
 EGLContext eglCreateContext(EGLDisplay dpy, EGLConfig config, EGLContext share_context, const EGLint *attrib_list) {
     ltw_contextattrs attrs = {
             .debug = EGL_FALSE,
@@ -302,7 +359,8 @@ EGLContext eglCreateContext(EGLDisplay dpy, EGLConfig config, EGLContext share_c
             .robust = EGL_FALSE
     };
 
-    get_context_host_attribs(attrib_list, &attrs);
+    if(attrib_list == NULL || !get_context_host_attribs(attrib_list, &attrs))
+        return EGL_NO_CONTEXT;
 
     EGLint last_unpopulated_id = 4;
     EGLint ltw_attribs[] = {
@@ -326,7 +384,7 @@ if(attrs.var != default) { \
 #undef ADD_ATTRIB
 
     EGLContext phys_context = EGL_NO_CONTEXT;
-    while(phys_context == EGL_NO_CONTEXT && *minor_version_attrib > 0) {
+    while(phys_context == EGL_NO_CONTEXT && *minor_version_attrib >= 0) {
         printf("LTW: trying OpenGL ES 3.%i\n", *minor_version_attrib);
         phys_context = host_eglCreateContext(dpy, config, share_context, ltw_attribs);
         (*minor_version_attrib) -= 1;
@@ -411,24 +469,6 @@ EGLBoolean eglChooseConfig (EGLDisplay dpy, EGLint const * attrib_list, EGLConfi
 
     new_attribs[confid] = EGL_NONE;
 
-    printf("choose config source:\n");
-    for(EGLint i = 0;; i += 2) {
-        if(attrib_list[i] == EGL_NONE) {
-            printf("END\n");
-            break;
-        }
-        printf("%x %x\n",attrib_list[i], attrib_list[i+1]);
-    }
-
-    printf("choose config target:\n");
-    for(EGLint i = 0;; i += 2) {
-        if(new_attribs[i] == EGL_NONE) {
-            printf("END\n");
-            break;
-        }
-        printf("%x %x\n", new_attribs[i], new_attribs[i+1]);
-    }
-
     return host_eglChooseConfig(dpy, new_attribs, configs, config_size, num_config);
 }
 
@@ -445,9 +485,6 @@ EGLBoolean eglGetConfigAttrib (EGLDisplay dpy, EGLConfig config, EGLint attr, EG
     }
     return true;
 }
-
-// Other EGL entrypoints
-#include <EGL/eglext.h>
 
 #define EGL_WRAPPER(ret, name, params, args) \
     ret (*host_##name) params; \
