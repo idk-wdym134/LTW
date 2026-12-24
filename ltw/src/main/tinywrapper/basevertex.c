@@ -8,6 +8,7 @@
 #include "proc.h"
 #include "egl.h"
 #include "main.h"
+#include "multidraw_log.h"
 
 typedef struct {
     GLuint count;
@@ -91,22 +92,26 @@ void glMultiDrawElementsBaseVertex(GLenum mode,
                                    const GLint *basevertex) {
     if(!current_context || drawcount <= 0) return;
     if(current_context->native_multidraw_basevertex) {
+        LTW_LOG_DRAW(LTW_BASE_NATIVE, "BaseVertex", "native", "EXT");
         es3_functions.glMultiDrawElementsBaseVertexEXT(mode, count, type, indices, drawcount, basevertex);
         return;
     }
     if(current_context->drawelementsbasevertex != NULL) {
+        LTW_LOG_DRAW(LTW_BASE_DIRECT, "BaseVertex", "direct", "host-loop");
         for(GLsizei i = 0; i < drawcount; i++) {
             current_context->drawelementsbasevertex(mode, count[i], type, indices[i], basevertex[i]);
         }
         return;
     }
     basevertex_renderer_t *renderer = &current_context->basevertex;
-    if(!renderer->ready) return;
+    if(!renderer->ready) {
+        LTW_LOG_DRAW(LTW_BASE_UNAVAILABLE, "BaseVertex", "skipped", "renderer-unavailable");
+        return;
+    }
     GLint elementbuffer;
     es3_functions.glGetIntegerv(GL_ELEMENT_ARRAY_BUFFER_BINDING, &elementbuffer);
     if(elementbuffer == 0) {
-        // I am not bothered enough to implement this.
-        printf("LTW: Base vertex draws without element buffer are not supported\n");
+        LTW_LOG_DRAW(LTW_BASE_NO_EBO, "BaseVertex", "skipped", "no-EBO");
         return;
     }
     GLint typeBytes = type_bytes(type);
@@ -127,9 +132,12 @@ void glMultiDrawElementsBaseVertex(GLenum mode,
     es3_functions.glBindBuffer(GL_DRAW_INDIRECT_BUFFER, renderer->indirectRenderBuffer);
     es3_functions.glBufferData(GL_DRAW_INDIRECT_BUFFER, (long)sizeof(indirect_pass_t) * drawcount, indirect_passes, GL_STREAM_DRAW);
     if(current_context->multidraw_indirect) {
+        LTW_LOG_DRAW(LTW_BASE_MDI, "BaseVertex", "indirect", "emulated-basevertex");
         es3_functions.glMultiDrawElementsIndirectEXT(mode, type, 0, drawcount, 0);
-    } else for(GLsizei i = 0; i < drawcount; i++) {
-        es3_functions.glDrawElementsIndirect(mode, type, (void*)(sizeof(indirect_pass_t) * i));
+    } else {
+        LTW_LOG_DRAW(LTW_BASE_LOOP, "BaseVertex", "indirect-loop", "emulated-basevertex");
+        for(GLsizei i = 0; i < drawcount; i++)
+            es3_functions.glDrawElementsIndirect(mode, type, (void*)(sizeof(indirect_pass_t) * i));
     }
     restore_state(elementbuffer);
 }

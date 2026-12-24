@@ -1,4 +1,4 @@
-# LTW Optimized Alpha 4: MultiDraw modes
+# LTW Optimized Alpha 5: MultiDraw fallback diagnostics
 
 Set `LTW_MULTIDRAW_MODE` before the EGL/OpenGL context is created. Restart the Minecraft process after changing the mode.
 
@@ -12,7 +12,12 @@ Set `LTW_MULTIDRAW_MODE` before the EGL/OpenGL context is created. Restart the M
 
 Base-vertex draws continue using the host GLES implementation when available; staging is not a base-vertex emulation mode. No unsupported extensions are fabricated. Explicit native indirect calls still forward when the driver supports them. Unknown mode names fall back to auto.
 
-The log reports the chosen mode, native array/base-vertex dispatch, driver indirect support, base-instance support and fallback messages. Indirect mode does not guarantee that Minecraft or Sodium will use MDI: their own capability checks still apply. Compare equivalent scenes and settings before claiming any performance gain.
+Search the launcher log for `LTWOpt Alpha 5`. Match lines by `ctx` (one ID per context).
+
+* `requested=indirect selected=direct fallback=yes reason=missing-GL_EXT_multi_draw_indirect` means the driver did not list that extension. LTW also checks the GLES version and function pointers. The first failed check appears in `reason`.
+* `requested=direct selected=direct fallback=no` means Direct was selected explicitly. `driver-indirect=no` alone does not imply a fallback. `fallback=basevertex-only` means ordinary native multidraw is available but native multi-draw with base vertices is unavailable.
+* `mdi-advertised=yes` makes MDI available to the app. Ordinary indexed calls can still use Direct. Look for `draw call=ElementsIndirect actual=indirect` or `draw call=ArraysIndirect actual=indirect` for explicit MDI dispatch. `call=BaseVertex actual=indirect` is LTW emulation, and `indirect-loop` uses individual indirect calls.
+* Each observed route logs once per context. Different routes may coexist. `actual=skipped` records an unsupported call. A missing draw line provides no evidence of a fallback. Dispatch logs record wrapper decisions and do not measure GPU completion or performance.
 
 Host regression test:
 ```sh

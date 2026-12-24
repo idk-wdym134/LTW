@@ -7,6 +7,7 @@
 #include <proc.h>
 #include <egl.h>
 #include "basevertex.h"
+#include "multidraw_log.h"
 #include <limits.h>
 #include <stdint.h>
 
@@ -14,13 +15,16 @@ void glMultiDrawArrays(GLenum mode, GLint *first, GLsizei *count, GLsizei primco
 {
     if (!current_context || primcount <= 0) return;
     if (current_context->native_multidraw) {
+        LTW_LOG_DRAW(LTW_ARRAYS_NATIVE, "Arrays", "native", "EXT");
         es3_functions.glMultiDrawArraysEXT(mode, first, count, primcount);
         return;
     }
-    for (GLsizei i = 0; i < primcount; i++) {
-        if (count[i] > 0)
-            es3_functions.glDrawArrays(mode, first[i], count[i]);
-    }
+    GLsizei i = 0;
+    while (i < primcount && count[i] <= 0) ++i;
+    if (i == primcount) return;
+    LTW_LOG_DRAW(LTW_ARRAYS_DIRECT, "Arrays", "direct", "ordinary-call");
+    for (; i < primcount; ++i)
+        if (count[i] > 0) es3_functions.glDrawArrays(mode, first[i], count[i]);
 }
 
 void glMultiDrawElements(GLenum mode, GLsizei *count, GLenum type,
@@ -28,6 +32,7 @@ void glMultiDrawElements(GLenum mode, GLsizei *count, GLenum type,
 {
     if (!current_context || primcount <= 0) return;
     if (current_context->native_multidraw) {
+        LTW_LOG_DRAW(LTW_ELEMENTS_NATIVE, "Elements", "native", "EXT");
         es3_functions.glMultiDrawElementsEXT(mode, count, type, indices, primcount);
         return;
     }
@@ -58,11 +63,19 @@ void glMultiDrawElements(GLenum mode, GLsizei *count, GLenum type,
     // assembly and restart boundaries. Staging remains an A/B alternative.
     if (elementbuffer != 0 && (current_context->direct_multidraw ||
         (current_context->optimized_multidraw && primcount == 1))) {
+        if (current_context->direct_multidraw)
+            LTW_LOG_DRAW(LTW_ELEMENTS_DIRECT, "Elements", "direct", "bound-EBO");
+        else
+            LTW_LOG_DRAW(LTW_ELEMENTS_SINGLE, "Elements", "direct", "single-draw");
         for (GLsizei i = 0; i < primcount; ++i)
             if (count[i] > 0) es3_functions.glDrawElements(mode, count[i], type, indices[i]);
         return;
     }
 
+    if (elementbuffer)
+        LTW_LOG_DRAW(LTW_ELEMENTS_STAGED, "Elements", "staging", "buffer-copy");
+    else
+        LTW_LOG_DRAW(LTW_ELEMENTS_CLIENT, "Elements", "staging", "no-EBO");
     GLint previous_copy_buffer;
     es3_functions.glGetIntegerv(GL_COPY_WRITE_BUFFER_BINDING, &previous_copy_buffer);
     es3_functions.glBindBuffer(GL_COPY_WRITE_BUFFER, current_context->multidraw_element_buffer);
@@ -112,7 +125,10 @@ void glMultiDrawElements(GLenum mode, GLsizei *count, GLenum type,
 void glMultiDrawElementsIndirect(GLenum mode, GLenum type, const void *indirect, GLsizei drawcount, GLsizei stride){
     if(!current_context) return;
     if(current_context->native_indirect_supported) {
+        if (drawcount > 0) LTW_LOG_DRAW(LTW_ELEMENTS_MDI, "ElementsIndirect", "indirect", "EXT");
         es3_functions.glMultiDrawElementsIndirectEXT(mode, type, indirect, drawcount, stride);
+    } else if (drawcount > 0) {
+        LTW_LOG_DRAW(LTW_ELEMENTS_SKIPPED, "ElementsIndirect", "skipped", "unsupported-MDI");
     }
     // TODO: handle MDI emulation if needed
 }
@@ -120,6 +136,9 @@ void glMultiDrawElementsIndirect(GLenum mode, GLenum type, const void *indirect,
 void glMultiDrawArraysIndirect(GLenum mode, const void *indirect, GLsizei drawcount, GLsizei stride) {
     if(!current_context) return;
     if(current_context->native_indirect_supported) {
+        if (drawcount > 0) LTW_LOG_DRAW(LTW_ARRAYS_MDI, "ArraysIndirect", "indirect", "EXT");
         es3_functions.glMultiDrawArraysIndirectEXT(mode, indirect, drawcount, stride);
+    } else if (drawcount > 0) {
+        LTW_LOG_DRAW(LTW_ARRAYS_SKIPPED, "ArraysIndirect", "skipped", "unsupported-MDI");
     }
 }

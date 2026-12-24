@@ -7,7 +7,7 @@
 #include "unordered_map/int_hash.h"
 #include "string_utils.h"
 #include "env.h"
-#include "multidraw_policy.h"
+#include "multidraw_log.h"
 #include <EGL/eglext.h>
 #include <string.h>
 #include <stdlib.h>
@@ -183,10 +183,14 @@ static void find_esversion(context_t* context) {
     const char* extensions = (const char*) es3_functions.glGetString(GL_EXTENSIONS);
     if(strstr(extensions, "GL_EXT_buffer_storage")) context->buffer_storage = true;
     if(strstr(extensions, "GL_EXT_texture_buffer")) context->buffer_texture_ext = true;
-    context->native_indirect_supported = context->es31 &&
-        ltw_has_extension(extensions, "GL_EXT_multi_draw_indirect") &&
-        es3_functions.glMultiDrawArraysIndirectEXT && es3_functions.glMultiDrawElementsIndirectEXT &&
-        es3_functions.glDrawElementsIndirect;
+    const char *mdi_issue = NULL;
+    if (!context->es31) mdi_issue = "requires-GLES-3.1";
+    else if (!ltw_has_extension(extensions, "GL_EXT_multi_draw_indirect"))
+        mdi_issue = "missing-GL_EXT_multi_draw_indirect";
+    else if (!es3_functions.glMultiDrawArraysIndirectEXT) mdi_issue = "missing-glMultiDrawArraysIndirectEXT";
+    else if (!es3_functions.glMultiDrawElementsIndirectEXT) mdi_issue = "missing-glMultiDrawElementsIndirectEXT";
+    else if (!es3_functions.glDrawElementsIndirect) mdi_issue = "missing-glDrawElementsIndirect";
+    context->native_indirect_supported = !mdi_issue;
     if(strstr(extensions, "GL_EXT_base_instance")) context->base_instance = true;
     if(strstr(extensions, "GL_EXT_clear_texture")) context->clear_texture = true;
 
@@ -202,14 +206,23 @@ static void find_esversion(context_t* context) {
     else if(basevertex_ext) context->drawelementsbasevertex = es3_functions.glDrawElementsBaseVertexEXT;
     else context->drawelementsbasevertex = NULL;
 
-    const bool native = ltw_has_extension(extensions, "GL_EXT_multi_draw_arrays") &&
-        es3_functions.glMultiDrawArraysEXT && es3_functions.glMultiDrawElementsEXT;
-    const bool native_basevertex = native && context->drawelementsbasevertex &&
-        es3_functions.glMultiDrawElementsBaseVertexEXT &&
-        (ltw_has_extension(extensions, "GL_OES_draw_elements_base_vertex") ||
-         ltw_has_extension(extensions, "GL_EXT_draw_elements_base_vertex"));
+    const char *native_issue = NULL;
+    if (!ltw_has_extension(extensions, "GL_EXT_multi_draw_arrays"))
+        native_issue = "missing-GL_EXT_multi_draw_arrays";
+    else if (!es3_functions.glMultiDrawArraysEXT) native_issue = "missing-glMultiDrawArraysEXT";
+    else if (!es3_functions.glMultiDrawElementsEXT) native_issue = "missing-glMultiDrawElementsEXT";
+
+    const char *base_issue = native_issue;
+    if (!base_issue) {
+        if (!ltw_has_extension(extensions, "GL_OES_draw_elements_base_vertex") &&
+            !ltw_has_extension(extensions, "GL_EXT_draw_elements_base_vertex"))
+            base_issue = "missing-basevertex-extension";
+        else if (!context->drawelementsbasevertex) base_issue = "missing-glDrawElementsBaseVertex";
+        else if (!es3_functions.glMultiDrawElementsBaseVertexEXT)
+            base_issue = "missing-glMultiDrawElementsBaseVertexEXT";
+    }
     const char *request = getenv("LTW_MULTIDRAW_MODE");
-    const ltw_multidraw_policy policy = ltw_select_multidraw(request, native, native_basevertex,
+    const ltw_multidraw_policy policy = ltw_select_multidraw(request, !native_issue, !base_issue,
         context->native_indirect_supported, env_istrue_d("LTW_OPT_MULTIDRAW", true),
         env_istrue_d("LTW_OPT_DIRECT_MULTIDRAW", true));
     context->optimized_multidraw = policy.optimized;
@@ -217,18 +230,9 @@ static void find_esversion(context_t* context) {
     context->native_multidraw = policy.native;
     context->native_multidraw_basevertex = policy.native_basevertex;
     context->multidraw_indirect = policy.indirect;
-    if (!policy.recognized)
-        printf("LTWOpt Alpha 4: unknown LTW_MULTIDRAW_MODE; using auto\n");
-    printf("LTWOpt Alpha 4: mode=%s multidraw=%s direct=%s native=%s native-basevertex=%s indirect=%s driver-indirect=%s base-instance=%s\n",
-           ltw_mode_name(policy.mode),
-           policy.optimized ? "on" : "off", policy.direct ? "on" : "off",
-           policy.native ? "yes" : "no", policy.native_basevertex ? "yes" : "no",
-           policy.indirect ? "yes" : "no", context->native_indirect_supported ? "yes" : "no",
-           context->base_instance ? "yes" : "no");
-    if (policy.mode == LTW_MODE_NATIVE && !policy.native)
-        printf("LTWOpt Alpha 4: native multidraw unavailable; using direct fallback\n");
-    if (policy.mode == LTW_MODE_INDIRECT && !policy.indirect)
-        printf("LTWOpt Alpha 4: native indirect multidraw unavailable; using direct fallback\n");
+    static unsigned next_id;
+    context->multidraw_id = __atomic_add_fetch(&next_id, 1, __ATOMIC_RELAXED);
+    ltw_log_policy(context->multidraw_id, policy, native_issue, base_issue, mdi_issue, context->base_instance);
 
     bool drawbuffersi_oes = strstr(extensions, "GL_OES_draw_buffers_indexed");
     bool drawbuffersi_ext = strstr(extensions, "GL_EXT_draw_buffers_indexed");

@@ -5,7 +5,7 @@
 #include <string.h>
 #include "proc.h"
 #include "egl.h"
-#include "multidraw_policy.h"
+#include "multidraw_log.h"
 
 void glMultiDrawArrays(GLenum,GLint*,GLsizei*,GLsizei);
 void glMultiDrawElements(GLenum,GLsizei*,GLenum,const void*const*,GLsizei);
@@ -100,8 +100,24 @@ int main(void) {
     assert(p.mode==LTW_MODE_STAGING&&p.optimized&&!p.direct&&!p.native&&!p.indirect);
     p=ltw_select_multidraw("invalid",false,false,false,true,true);
     assert(!p.recognized&&p.mode==LTW_MODE_AUTO&&p.direct);
+    ltw_log_policy(1,p,NULL,NULL,NULL,false);
+    p=ltw_select_multidraw("indirect",false,false,false,true,true);
+    ltw_log_policy(2,p,NULL,NULL,"missing-GL_EXT_multi_draw_indirect",false);
+    p=ltw_select_multidraw("indirect",true,true,true,true,true);
+    ltw_log_policy(3,p,NULL,NULL,NULL,true);
+    p=ltw_select_multidraw("native",true,false,false,true,true);
+    ltw_log_policy(4,p,NULL,"missing-basevertex-extension","requires-GLES-3.1",false);
+    p=ltw_select_multidraw("direct",false,false,false,true,true);
+    ltw_log_policy(5,p,NULL,NULL,"missing-GL_EXT_multi_draw_indirect",false);
     GLint first[]={0,4,8};GLsizei counts[]={3,0,3};
     const void* indices[]={(void*)(uintptr_t)16,(void*)(uintptr_t)0,(void*)(uintptr_t)22};
+    reset();ctx.multidraw_id=6;ctx.direct_multidraw=true;ctx.multidraw_indirect=true;
+    glMultiDrawElements(GL_TRIANGLES,counts,GL_UNSIGNED_SHORT,indices,3);
+    glMultiDrawElements(GL_TRIANGLES,counts,GL_UNSIGNED_SHORT,indices,3);
+    assert(draws==4&&ctx.multidraw_logged==(1u<<LTW_ELEMENTS_DIRECT));
+    ebo=0;
+    glMultiDrawElements(GL_TRIANGLES,counts,GL_UNSIGNED_SHORT,indices,3);
+    assert(uploads==2&&ctx.multidraw_logged==((1u<<LTW_ELEMENTS_DIRECT)|(1u<<LTW_ELEMENTS_CLIENT)));
     reset();ctx.native_multidraw=true;
     glMultiDrawArrays(GL_TRIANGLES,first,counts,3);
     glMultiDrawElements(GL_TRIANGLES,counts,GL_UNSIGNED_SHORT,indices,3);
@@ -143,17 +159,17 @@ int main(void) {
     reset();GLsizei invalid[]={INT_MAX,1};
     glMultiDrawElements(GL_TRIANGLES,invalid,GL_UNSIGNED_SHORT,indices,2);assert(allocs==0&&draws==0);
     reset();GLsizei empty[]={0,0,0};
-    glMultiDrawElements(GL_TRIANGLES,empty,GL_UNSIGNED_SHORT,indices,3);assert(allocs==0&&draws==0&&queries==0);
+    glMultiDrawElements(GL_TRIANGLES,empty,GL_UNSIGNED_SHORT,indices,3);assert(allocs==0&&draws==0&&queries==0&&ctx.multidraw_logged==0);
     // The mode controls advertisement, not whether already-valid explicit MDI
     // calls get silently dropped when supported by the actual GLES driver.
     reset();ctx.native_indirect_supported=true;
     glMultiDrawElementsIndirect(GL_TRIANGLES,GL_UNSIGNED_SHORT,0,2,0);
     glMultiDrawArraysIndirect(GL_TRIANGLES,0,2,0);
-    assert(indirect_calls==2);
+    assert(indirect_calls==2&&ctx.multidraw_logged==((1u<<LTW_ELEMENTS_MDI)|(1u<<LTW_ARRAYS_MDI)));
     reset();ctx.multidraw_indirect=true; // stale policy alone is not capability
     glMultiDrawElementsIndirect(GL_TRIANGLES,GL_UNSIGNED_SHORT,0,2,0);
     glMultiDrawArraysIndirect(GL_TRIANGLES,0,2,0);
-    assert(indirect_calls==0);
+    assert(indirect_calls==0&&ctx.multidraw_logged==((1u<<LTW_ELEMENTS_SKIPPED)|(1u<<LTW_ARRAYS_SKIPPED)));
     reset();current_context=NULL;
     glMultiDrawElements(GL_TRIANGLES,counts,GL_UNSIGNED_SHORT,indices,3);assert(draws==0);
     puts("LTW multidraw host tests passed");
