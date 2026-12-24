@@ -76,6 +76,7 @@ typedef struct {
     bool context_rdy;
     bool es31, es32, buffer_storage, buffer_texture_ext, multidraw_indirect, timer_query, base_instance, clear_texture;
     bool optimized_multidraw, direct_multidraw, native_multidraw, native_multidraw_basevertex;
+    bool native_indirect_supported;
     GLint shader_version;
     basevertex_renderer_t basevertex;
     PFNGLDRAWELEMENTSBASEVERTEXPROC drawelementsbasevertex;

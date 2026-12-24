@@ -32,9 +32,6 @@ void glMultiDrawElements(GLenum mode, GLsizei *count, GLenum type,
         return;
     }
 
-    GLint elementbuffer;
-    es3_functions.glGetIntegerv(GL_ELEMENT_ARRAY_BUFFER_BINDING, &elementbuffer);
-
     const GLint typebytes = type_bytes(type);
     if (typebytes <= 0) return;
     GLsizei total = 0;
@@ -44,6 +41,9 @@ void glMultiDrawElements(GLenum mode, GLsizei *count, GLenum type,
     }
     if (total == 0 || (uintmax_t)total > (uintmax_t)PTRDIFF_MAX / (unsigned)typebytes)
         return;
+
+    GLint elementbuffer;
+    es3_functions.glGetIntegerv(GL_ELEMENT_ARRAY_BUFFER_BINDING, &elementbuffer);
 
     // Validate byte offsets before modifying driver state.
     if (elementbuffer != 0) {
@@ -111,7 +111,7 @@ void glMultiDrawElements(GLenum mode, GLsizei *count, GLenum type,
 
 void glMultiDrawElementsIndirect(GLenum mode, GLenum type, const void *indirect, GLsizei drawcount, GLsizei stride){
     if(!current_context) return;
-    if(current_context->multidraw_indirect) {
+    if(current_context->native_indirect_supported) {
         es3_functions.glMultiDrawElementsIndirectEXT(mode, type, indirect, drawcount, stride);
     }
     // TODO: handle MDI emulation if needed
@@ -119,7 +119,7 @@ void glMultiDrawElementsIndirect(GLenum mode, GLenum type, const void *indirect,
 
 void glMultiDrawArraysIndirect(GLenum mode, const void *indirect, GLsizei drawcount, GLsizei stride) {
     if(!current_context) return;
-    if(current_context->multidraw_indirect) {
+    if(current_context->native_indirect_supported) {
         es3_functions.glMultiDrawArraysIndirectEXT(mode, indirect, drawcount, stride);
     }
 }

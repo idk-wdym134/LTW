@@ -10,6 +10,7 @@
 #include "multidraw_policy.h"
 #include <EGL/eglext.h>
 #include <string.h>
+#include <stdlib.h>
 
 thread_local context_t *current_context;
 unordered_map* context_map;
@@ -182,7 +183,10 @@ static void find_esversion(context_t* context) {
     const char* extensions = (const char*) es3_functions.glGetString(GL_EXTENSIONS);
     if(strstr(extensions, "GL_EXT_buffer_storage")) context->buffer_storage = true;
     if(strstr(extensions, "GL_EXT_texture_buffer")) context->buffer_texture_ext = true;
-    if(strstr(extensions, "GL_EXT_multi_draw_indirect")) context->multidraw_indirect = true;
+    context->native_indirect_supported = context->es31 &&
+        ltw_has_extension(extensions, "GL_EXT_multi_draw_indirect") &&
+        es3_functions.glMultiDrawArraysIndirectEXT && es3_functions.glMultiDrawElementsIndirectEXT &&
+        es3_functions.glDrawElementsIndirect;
     if(strstr(extensions, "GL_EXT_base_instance")) context->base_instance = true;
     if(strstr(extensions, "GL_EXT_clear_texture")) context->clear_texture = true;
 
@@ -198,20 +202,33 @@ static void find_esversion(context_t* context) {
     else if(basevertex_ext) context->drawelementsbasevertex = es3_functions.glDrawElementsBaseVertexEXT;
     else context->drawelementsbasevertex = NULL;
 
-    context->optimized_multidraw = env_istrue_d("LTW_OPT_MULTIDRAW", true);
-    context->direct_multidraw = context->optimized_multidraw && env_istrue_d("LTW_OPT_DIRECT_MULTIDRAW", true);
-    context->native_multidraw = context->optimized_multidraw &&
-        ltw_has_extension(extensions, "GL_EXT_multi_draw_arrays") &&
+    const bool native = ltw_has_extension(extensions, "GL_EXT_multi_draw_arrays") &&
         es3_functions.glMultiDrawArraysEXT && es3_functions.glMultiDrawElementsEXT;
-    context->native_multidraw_basevertex = context->native_multidraw &&
-        context->drawelementsbasevertex && es3_functions.glMultiDrawElementsBaseVertexEXT &&
+    const bool native_basevertex = native && context->drawelementsbasevertex &&
+        es3_functions.glMultiDrawElementsBaseVertexEXT &&
         (ltw_has_extension(extensions, "GL_OES_draw_elements_base_vertex") ||
          ltw_has_extension(extensions, "GL_EXT_draw_elements_base_vertex"));
-    printf("LTWOpt Alpha 2: multidraw=%s direct=%s native=%s native-basevertex=%s\n",
-           context->optimized_multidraw ? "on" : "off",
-           context->direct_multidraw ? "on" : "off",
-           context->native_multidraw ? "yes" : "no",
-           context->native_multidraw_basevertex ? "yes" : "no");
+    const char *request = getenv("LTW_MULTIDRAW_MODE");
+    const ltw_multidraw_policy policy = ltw_select_multidraw(request, native, native_basevertex,
+        context->native_indirect_supported, env_istrue_d("LTW_OPT_MULTIDRAW", true),
+        env_istrue_d("LTW_OPT_DIRECT_MULTIDRAW", true));
+    context->optimized_multidraw = policy.optimized;
+    context->direct_multidraw = policy.direct;
+    context->native_multidraw = policy.native;
+    context->native_multidraw_basevertex = policy.native_basevertex;
+    context->multidraw_indirect = policy.indirect;
+    if (!policy.recognized)
+        printf("LTWOpt Alpha 4: unknown LTW_MULTIDRAW_MODE; using auto\n");
+    printf("LTWOpt Alpha 4: mode=%s multidraw=%s direct=%s native=%s native-basevertex=%s indirect=%s driver-indirect=%s base-instance=%s\n",
+           ltw_mode_name(policy.mode),
+           policy.optimized ? "on" : "off", policy.direct ? "on" : "off",
+           policy.native ? "yes" : "no", policy.native_basevertex ? "yes" : "no",
+           policy.indirect ? "yes" : "no", context->native_indirect_supported ? "yes" : "no",
+           context->base_instance ? "yes" : "no");
+    if (policy.mode == LTW_MODE_NATIVE && !policy.native)
+        printf("LTWOpt Alpha 4: native multidraw unavailable; using direct fallback\n");
+    if (policy.mode == LTW_MODE_INDIRECT && !policy.indirect)
+        printf("LTWOpt Alpha 4: native indirect multidraw unavailable; using direct fallback\n");
 
     bool drawbuffersi_oes = strstr(extensions, "GL_OES_draw_buffers_indexed");
     bool drawbuffersi_ext = strstr(extensions, "GL_EXT_draw_buffers_indexed");
