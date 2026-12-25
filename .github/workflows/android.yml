@@ -22,6 +22,10 @@ jobs:
       run: |
         cc -std=c11 -Wall -Wextra -Werror -Itests/mock_gl -Iltw/src/main/tinywrapper tests/test_multidraw.c ltw/src/main/tinywrapper/multidraw.c -o /tmp/ltw-multidraw-test
         /tmp/ltw-multidraw-test
+    - name: Test EGL config and GLFW ES context selection (host)
+      run: |
+        cc -std=c11 -Wall -Wextra -Werror -Itests/mock_gl -Iltw/src/main/tinywrapper tests/test_egl_compat.c -o /tmp/ltw-egl-test
+        /tmp/ltw-egl-test
     - name: Build with Gradle
       run: ./gradlew :ltw:assembleRelease
     - name: Upload AAR

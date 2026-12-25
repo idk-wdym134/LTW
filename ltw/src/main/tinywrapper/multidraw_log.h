@@ -22,7 +22,7 @@ static inline void ltw_log_draw(unsigned *seen, unsigned ctx, ltw_draw_route rou
     unsigned bit = 1u << route;
     if (*seen & bit) return;
     *seen |= bit;
-    printf("LTWOpt Alpha 5: draw call=%s actual=%s reason=%s ctx=%u\n",
+    printf("LTWOpt Alpha 6: draw call=%s actual=%s reason=%s ctx=%u\n",
            call, actual, reason, ctx);
 }
 
@@ -42,7 +42,7 @@ static inline void ltw_log_policy(unsigned ctx, ltw_multidraw_policy p,
         fallback = "basevertex-only";
         reason = base_issue;
     }
-    printf("LTWOpt Alpha 5: requested=%s selected=%s fallback=%s reason=%s "
+    printf("LTWOpt Alpha 6: requested=%s selected=%s fallback=%s reason=%s "
            "arrays=%s indexed=%s native-basevertex=%s mdi-advertised=%s "
            "driver-indirect=%s base-instance=%s ctx=%u\n",
            p.recognized ? ltw_mode_name(p.mode) : "invalid",

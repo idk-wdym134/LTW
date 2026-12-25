@@ -9,10 +9,12 @@
 #include "env.h"
 #include "multidraw_log.h"
 #include <EGL/eglext.h>
+#include "egl_compat.h"
 #include <string.h>
 #include <stdlib.h>
 
 thread_local context_t *current_context;
+static thread_local bool client_bound_gles;
 unordered_map* context_map;
 
 EGLContext (*host_eglCreateContext)(EGLDisplay dpy, EGLConfig config, EGLContext share_context, const EGLint *attrib_list);
@@ -332,6 +334,11 @@ bool get_context_host_attribs(const EGLint* attrib_list, ltw_contextattrs* attrs
 
     if(version_wrong) return false;
 
+    if(ltw_glfw_es_context(client_bound_gles, major, minor, profile, fc)) {
+        printf("LTW: accepting GLFW GLES 3.0 context request\n");
+        return true;
+    }
+
     bool version_too_old = major < 3;
     bool version_requires_fc = major == 3 && minor < 2;
     bool version_requires_core = (major == 3 && minor >= 2) || major > 3;
@@ -451,8 +458,9 @@ EGLBoolean eglMakeCurrent (EGLDisplay dpy, EGLSurface draw, EGLSurface read, EGL
 }
 
 EGLBoolean eglBindAPI (EGLenum api) {
-    // We always use GLES context
-    return host_eglBindAPI(EGL_OPENGL_ES_API);
+    if(!host_eglBindAPI(EGL_OPENGL_ES_API)) return EGL_FALSE;
+    client_bound_gles = api == EGL_OPENGL_ES_API;
+    return EGL_TRUE;
 }
 
 EGLBoolean eglChooseConfig (EGLDisplay dpy, EGLint const * attrib_list, EGLConfig * configs, EGLint config_size, EGLint * num_config) {
@@ -498,11 +506,8 @@ EGLBoolean eglGetConfigAttrib (EGLDisplay dpy, EGLConfig config, EGLint attr, EG
     switch(attr) {
         case EGL_RENDERABLE_TYPE:
         case EGL_CONFORMANT:
-            if(((*value) & EGL_OPENGL_ES3_BIT) == EGL_OPENGL_ES3_BIT) {
-                *value = EGL_OPENGL_BIT;
-            } else {
-                *value = 0;
-            }
+            *value = ltw_config_api_bits(*value);
+            break;
     }
     return true;
 }
